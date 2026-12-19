@@ -136,7 +136,8 @@ spec:
 * `automated`: apply changes from Git without a manual sync.
 * `selfHeal: true`: revert changes made directly in the cluster.
 * `prune: true`: delete resources from the cluster when they're removed from Git.
-* The finalizer: when the Application is deleted, delete the resources it manages too (used in Teardown below).
+* The finalizer: when the Application is deleted, delete the resources it manages too (used in Teardown below) [[1]](#references) [[4]](#references).
+* ArgoCD doesn't track this file from Git: it only watches `apps/elasticsearch`. If you change `root-application.yaml`, run `kubectl apply -f root-application.yaml` again.
 
 ### 3. [`apps/elasticsearch/cluster.yaml`](apps/elasticsearch/cluster.yaml): the Elasticsearch cluster
 
@@ -222,6 +223,14 @@ With the operators running, register the root Application with ArgoCD:
 cd ..
 kubectl apply -f root-application.yaml
 ```
+
+You may see this warning:
+
+```text
+Warning: metadata.finalizers: "resources-finalizer.argocd.argoproj.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
+```
+
+It's harmless. Since Kubernetes 1.29, the API server warns about finalizer names that contain dots but no `/`, but it still accepts them [[2]](#references) [[3]](#references). The name itself is the standard one from Argo CD's documentation [[1]](#references).
 
 ### Step 5: Open the ArgoCD UI
 
@@ -385,3 +394,13 @@ Delete the Minikube cluster and anything left in it:
 ```bash
 minikube delete
 ```
+
+---
+
+<a id="references"></a>
+## 📚 References
+
+1. Argo CD documentation, [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/): the `resources-finalizer.argocd.argoproj.io` finalizer and cascading deletion.
+2. Kubernetes pull request [#119508, "validate crd finalizer name"](https://github.com/kubernetes/kubernetes/pull/119508) (v1.29): introduced the finalizer-name warning. A maintainer confirms in the discussion: *"this is only a warning, nothing previously accepted is being rejected"*.
+3. Kubernetes issue [#127287](https://github.com/kubernetes/kubernetes/issues/127287): describes when the warning is triggered (a finalizer name with dots but no `/`) and led to the current wording.
+4. Kubernetes documentation, [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/): what finalizers are and how they control deletion.
