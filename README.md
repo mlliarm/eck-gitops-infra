@@ -164,10 +164,28 @@ spec:
 
 * [Docker](https://docs.docker.com/get-docker/)
 * [Minikube](https://minikube.sigs.k8s.io/docs/start/)
-* [kubectl](https://kubernetes.io/docs/tasks/tools/)
+* [kubectl](https://kubernetes.io/docs/tasks/tools/), within one minor version of the cluster's Kubernetes version (or use `minikube kubectl --`)
 * [Terraform](https://developer.hashicorp.com/terraform/install) >= 1.0
 * About 8 GB of host RAM (Minikube itself is given 5.5 GB)
 * A GitHub account (to fork this repository)
+
+### Tested With
+
+Last tested in December 2026 with:
+
+| Component | Version |
+|---|---|
+| Host OS | Debian 12 |
+| Docker | 29.10.2 |
+| Minikube | 1.38.1 (Docker driver) |
+| Kubernetes | 1.35.1 |
+| Terraform | 1.16.1 |
+| Terraform providers | `hashicorp/helm` 2.17.0, `hashicorp/kubernetes` 2.38.0 |
+| Argo CD | 3.4.4 (Helm chart `argo-cd` 9.7.0) |
+| ECK operator | 3.4.1 (Helm chart `eck-operator` 3.4.1) |
+| Elasticsearch | 9.6.0 |
+
+The Helm charts, Terraform providers and Elasticsearch version are pinned in `main.tf`, `.terraform.lock.hcl` and `cluster.yaml`, so you get these exact versions. Docker, Minikube, Kubernetes and Terraform come from your machine; newer versions will most likely work too.
 
 ---
 
