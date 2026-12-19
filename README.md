@@ -2,7 +2,7 @@
 
 ## Local Kubernetes GitOps Sandbox (ECK + ArgoCD + Terraform)
 
-A declarative, production-patterned infrastructure platform blueprint that provisions a localized Kubernetes GitOps playground using **Terraform**, **ArgoCD**, and **Elastic Cloud on Kubernetes (ECK)** on a single-node **Minikube** cluster.
+A local GitOps sandbox that runs Elasticsearch on a single-node **Minikube** cluster, using **Terraform**, **ArgoCD**, and **Elastic Cloud on Kubernetes (ECK)**.
 
 This repository demonstrates the platform engineering pattern of separating initial infrastructure bootstrapping (Push-based IaC via Terraform) from continuous application lifecycle management (Pull-based GitOps via ArgoCD).
 
@@ -10,10 +10,7 @@ This repository demonstrates the platform engineering pattern of separating init
 
 ## 🏗️ Architecture Design
 
-
-```
-
-```
+```text
                  [ Push-Based Infrastructure Setup ]
                                   │
                      (1) Run: terraform apply
@@ -34,9 +31,6 @@ This repository demonstrates the platform engineering pattern of separating init
                  │ Git Repo  │           │ Resources │
                  └───────────┘           └───────────┘
                  [ Pull-Based Continuous Reconciliation ]
-
-```
-
 ```
 
 ### 1. The Infrastructure Foundation (Terraform)
@@ -52,13 +46,12 @@ An ArgoCD root Application controller registers and watches the target repositor
 ```text
 .
 ├── README.md                     # Comprehensive platform documentation
-├── root-application.yaml         # ArgoCD App-of-Apps parent declaration
+├── root-application.yaml         # ArgoCD root Application
 ├── terraform-bootstrap/
 │   └── main.tf                   # Terraform infrastructure blueprint
 └── apps/
     └── elasticsearch/
         └── cluster.yaml          # GitOps target Elasticsearch cluster manifest
-
 ```
 
 ---
@@ -67,9 +60,9 @@ An ArgoCD root Application controller registers and watches the target repositor
 
 ### 1. Terraform Infrastructure Provisioning (`terraform-bootstrap/main.tf`)
 
-This file is maintained inside the `terraform-bootstrap/` directory of this repository. 
+This file is maintained inside the `terraform-bootstrap/` directory of this repository.
 
-Because ArgoCD is explicitly configured to isolate its tracking path to the `apps/` directory, the Terraform infrastructure bootstrapping assets safely coexist within the same repository without interfering with the live GitOps continuous reconciliation loop.
+Because ArgoCD tracks only `apps/elasticsearch`, the Terraform bootstrapping files can live in the same repository without interfering with the GitOps reconciliation loop.
 
 ```hcl
 terraform {
@@ -108,7 +101,7 @@ resource "kubernetes_namespace" "elastic_system" {
 # 2. Deploy the Elastic Cloud on Kubernetes (ECK) Operator
 resource "helm_release" "eck_operator" {
   name       = "eck-operator"
-  repository = "[https://helm.elastic.co](https://helm.elastic.co)"
+  repository = "https://helm.elastic.co"
   chart      = "eck-operator"
   namespace  = kubernetes_namespace.elastic_system.metadata[0].name
 }
@@ -116,17 +109,18 @@ resource "helm_release" "eck_operator" {
 # 3. Deploy ArgoCD via official Helm Chart (Standard Profile)
 resource "helm_release" "argocd" {
   name             = "argocd"
-  repository       = "[https://argoproj.github.io/argo-helm](https://argoproj.github.io/argo-helm)"
+  repository       = "https://argoproj.github.io/argo-helm"
   chart            = "argo-cd"
   namespace        = "argocd"
   create_namespace = true
 }
-
 ```
 
 ### 2. ArgoCD Root Application Link (`root-application.yaml`)
 
-Apply this file locally via `kubectl` to instruct ArgoCD to lock onto your repository layout.
+Apply this file locally via `kubectl` to point ArgoCD at your repo.
+
+The `resources-finalizer.argocd.argoproj.io` finalizer makes ArgoCD delete the resources it manages (the Elasticsearch cluster) when the Application itself is deleted. Without it, deleting the Application would leave Elasticsearch running.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -134,25 +128,26 @@ kind: Application
 metadata:
   name: elasticstack-platform
   namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
-    repoURL: '[https://github.com/YOUR_USERNAME/eck-gitops-infra.git](https://github.com/YOUR_USERNAME/eck-gitops-infra.git)' # Replace with your public GitHub URL
+    repoURL: 'https://github.com/YOUR_USERNAME/eck-gitops-infra.git' # Replace with your public GitHub URL
     targetRevision: HEAD
     path: 'apps/elasticsearch'
   destination:
-    server: '[https://kubernetes.default.svc](https://kubernetes.default.svc)'
+    server: 'https://kubernetes.default.svc'
     namespace: elastic-system
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
-
 ```
 
 ### 3. GitOps Target Cluster Manifest (`apps/elasticsearch/cluster.yaml`)
 
-Place this configuration file inside your tracking repository. The formatting separates JVM heap configurations from structural container limit allocations to bypass runtime bootstrap errors.
+Memory request and limit are equal for predictable scheduling; Elasticsearch sizes its JVM heap automatically from the container memory limit, so no explicit `ES_JAVA_OPTS` is needed.
 
 ```yaml
 apiVersion: elasticsearch.k8s.elastic.co/v1
@@ -171,165 +166,202 @@ spec:
       spec:
         containers:
         - name: elasticsearch
-          env:
-          - name: ES_JAVA_OPTS
-            value: "-Xms1536m -Xmx1536m"
           resources:
             requests:
               memory: 2Gi
               cpu: "1"
             limits:
-              memory: 2.5Gi
+              memory: 2Gi
               cpu: "1.5"
-
 ```
+
+---
+
+## 📋 Prerequisites
+
+* [Docker](https://docs.docker.com/get-docker/)
+* [Minikube](https://minikube.sigs.k8s.io/docs/start/)
+* [kubectl](https://kubernetes.io/docs/tasks/tools/)
+* [Terraform](https://developer.hashicorp.com/terraform/install) >= 1.0
+* About 8 GB of host RAM (Minikube itself is given 5.5 GB)
+* A GitHub account (to fork this repository)
 
 ---
 
 ## 🚀 Execution & Operational Steps
 
-### Step 1: Tune Host Virtual Memory Kernels
+### Step 0: Fork This Repository
 
-Elasticsearch utilizes Lucene memory mappings extensively. Set the system limits on your host operating system before spinning up Minikube:
+ArgoCD pulls the desired state from Git, so you need a copy of this repository that you can push to. Fork it on GitHub, clone your fork, and set `repoURL` in `root-application.yaml` to your fork's URL:
+
+```yaml
+    repoURL: 'https://github.com/YOUR_USERNAME/eck-gitops-infra.git'
+```
+
+Commit and push that change before continuing.
+
+### Step 1: Raise `vm.max_map_count`
+
+Elasticsearch uses memory-mapped files extensively and requires `vm.max_map_count` to be at least `262144`. On Linux with the Docker driver, Minikube shares the host kernel, so set it on the host:
 
 ```bash
 sudo sysctl -w vm.max_map_count=262144
-
 ```
 
-### Step 2: Provision Minikube Resource Pools
+On macOS or Windows, Minikube runs inside a VM, so set it inside the Minikube node instead (after Step 2):
 
-Launch the local cluster with an optimized resource configuration profile tailored to comfortably run the control loop and the data nodes:
+```bash
+minikube ssh -- sudo sysctl -w vm.max_map_count=262144
+```
+
+Either way, the setting does not persist across reboots.
+
+### Step 2: Start Minikube
+
+Launch the local cluster with enough CPU and memory for ArgoCD, ECK and one Elasticsearch node:
 
 ```bash
 minikube start --cpus=3 --memory=5632 --driver=docker
-
 ```
 
 ### Step 3: Run the Infrastructure Bootstrap
 
-Navigate into your local bootstrap directory, initialize the providers, and execute the execution block:
+Navigate into the bootstrap directory, initialize the providers, and apply the configuration:
 
 ```bash
 cd terraform-bootstrap/
 terraform init
 terraform apply -auto-approve
-
 ```
 
 ### Step 4: Hook Up the GitOps Automation Loop
 
-With the operators active, execute the root bridge configuration to map the platform back to your code definitions:
+With the operators running, register the root Application with ArgoCD:
 
 ```bash
 cd ..
 kubectl apply -f root-application.yaml
-
 ```
 
-### Step 5: Extract Access Secrets & Open Dashboards
+### Step 5: Open the ArgoCD UI
 
-Fetch the automatically generated cluster administrator authentication details from your cluster state:
+Fetch the generated ArgoCD admin password:
 
 ```bash
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo
-
 ```
 
-Forward the UI service traffic lines directly to your host machine:
+Port-forward the ArgoCD UI:
 
 ```bash
 kubectl port-forward svc/argocd-server -n argocd 8080:443
-
 ```
 
-Open `https://localhost:8080` in your browser, connect using user `admin`, and watch your architecture render live!
+Open `https://localhost:8080` in your browser, log in as `admin`, and watch the `elasticstack-platform` Application sync.
 
 ---
 
-## 🛡️ Day-2 SRE Drill: Drift Detection & Automated Healing
-
-To verify that the continuous delivery engine is actively tracking and protecting your desired state configuration, execute an intentional runtime state modification by manually deleting a structural cluster resource via the command line:
-
-```bash
-kubectl delete service internal-search-es-http -n elastic-system
-
-```
-
-### Reaching Reconciled State:
-
-1. ArgoCD's background application loops flag a drift divergence instantly against the tracking commit.
-2. The controller blocks out the out-of-band mutation and forcefully regenerates the deleted configuration objects.
-3. The cluster automatically self-heals back to the immutable configuration state defined within your Git repository.
-
-Here is the updated Markdown snippet to add directly to the bottom of your `README.md`. It documents the cluster verification steps using both the fast Kubernetes Custom Resource layer and the native Elastic HTTP API.
-
-
 ## 📊 Verification: Checking Cluster & Node Health
 
-Once the cluster has successfully reconciled, you can monitor and verify the health of the stateful Elasticsearch nodes using either the Kubernetes abstraction layer or by hitting the native Elastic cluster APIs directly.
+Once the cluster has reconciled, you can check the health of the Elasticsearch node through the Kubernetes custom resource or through the Elasticsearch HTTP API.
 
 ### Method 1: The Fast Kubernetes Check
-The ECK Operator continuously aggregates internal cluster health status directly up to the Custom Resource Definition (CRD) status block. View it instantly with:
+
+The ECK Operator reports the cluster's health in the `Elasticsearch` resource's status. View it with:
+
 ```bash
 kubectl get elasticsearch -n elastic-system
-
 ```
 
-* **Expected Output:** The `HEALTH` column should read `green` or `yellow` (yellow is standard for single-node sandboxes because there are no secondary nodes to house index replicas), with `NODES` at `1/1`.
+* **Expected Output:** The `HEALTH` column should read `green` (or `yellow`, see the note below), with `NODES` at `1`.
 
-### Method 2: Querying the Native Elasticsearch HTTP API
+### Method 2: Querying the Elasticsearch HTTP API
 
-For comprehensive structural cluster metrics, query the native `/_cluster/health` API endpoint directly from your host terminal.
+For more detail, query the `/_cluster/health` API directly from your host terminal.
 
-#### 1. Establish the Network Bridge
+#### 1. Port-forward Elasticsearch
 
-Open a port-forwarding channel to expose the cluster's internal secure HTTPS service to your local host (keep this running):
+Expose the cluster's HTTPS service on your local host (keep this running):
 
 ```bash
 kubectl port-forward svc/internal-search-es-http -n elastic-system 9200:9200
-
 ```
 
-#### 2. Extract and Decode the Admin Credentials
+#### 2. Get the `elastic` User's Password
 
-In a separate terminal window, extract the automatically managed `elastic` user bootstrap password from its Kubernetes secret store:
+In a separate terminal window, read the password ECK generated for the `elastic` user:
 
 ```bash
 PASSWORD=$(kubectl get secret internal-search-es-elastic-user -n elastic-system -o jsonpath="{.data.elastic}" | base64 -d)
-
 ```
 
-#### 3. Execute the API Query
+#### 3. Query Cluster Health
 
-Run a `curl` request against your local socket. The `-k` flag tells curl to bypass verification of the operator's self-signed TLS certificates:
+Run a `curl` request against the forwarded port. The `-k` flag tells curl to skip verification of the operator's self-signed TLS certificate:
 
 ```bash
-curl -k -u elastic:$PASSWORD "https://localhost:9200/_cluster/health?pretty"
-
+curl -k -u "elastic:$PASSWORD" "https://localhost:9200/_cluster/health?pretty"
 ```
 
-#### Expected Telemetry Object:
+#### Expected output (trimmed):
 
 ```json
 {
   "cluster_name" : "internal-search",
-  "status" : "yellow",
+  "status" : "green",
   "timed_out" : false,
   "number_of_nodes" : 1,
   "number_of_data_nodes" : 1,
-  "active_primary_shards" : 1,
-  "active_shards" : 1,
-  "relocating_shards" : 0,
-  "initializing_shards" : 0,
-  "unassigned_shards" : 1,
-  "number_of_pending_tasks" : 0
+  ...
 }
-
 ```
 
-*(Note: An internal status of `"yellow"` is the perfectly optimized target state for a single-node local environment. It simply indicates that primary data shards are active and healthy, but index replication loops are safely unassigned due to the lack of secondary hardware instances).*
+*(Note: A fresh cluster is usually `green`. If you create an index with the default of 1 replica, the cluster turns `yellow`: Elasticsearch never places a replica on the same node as its primary, and there is only one node. You can see this for yourself with `curl -k -u "elastic:$PASSWORD" -X PUT "https://localhost:9200/demo"`.)*
 
+---
+
+## 🛡️ Drift Detection: Two Reconciliation Loops
+
+This setup has two independent control loops, and each one heals a different layer:
+
+* **ArgoCD** keeps the cluster in line with Git: it owns the `Elasticsearch` resource declared in `apps/elasticsearch/cluster.yaml`.
+* **The ECK operator** keeps the cluster in line with that `Elasticsearch` resource: it owns the Pods, Services, Secrets and StatefulSets it creates from it.
+
+### Exercise A: ArgoCD Restores What Git Declares
+
+In one terminal, watch the `Elasticsearch` resource:
+
+```bash
+kubectl get elasticsearch -n elastic-system -w
+```
+
+In another, delete it:
+
+```bash
+kubectl delete elasticsearch internal-search -n elastic-system
+```
+
+ArgoCD sees that the live state no longer matches Git and, because `selfHeal: true` is set, recreates the resource. ECK then builds a new Elasticsearch node from it. In the ArgoCD UI, the Application briefly shows `OutOfSync` before returning to `Synced`.
+
+*(This also deletes the node's data volume, which is fine for a sandbox.)*
+
+### Exercise B: ECK Restores What the Resource Implies
+
+Watch the Services:
+
+```bash
+kubectl get svc -n elastic-system -w
+```
+
+Delete the HTTP Service:
+
+```bash
+kubectl delete service internal-search-es-http -n elastic-system
+```
+
+ArgoCD does not manage this Service, so it is not involved. The ECK operator notices the Service is missing and recreates it within seconds.
+
+---
 
 ## 🛑 Teardown: Pausing vs. Full SRE Clean Up
 
@@ -351,7 +383,7 @@ If you are completely finished with this sandbox iteration and want to cleanly w
 
 #### 1. Sever the GitOps Link First
 
-Instruct ArgoCD to stop tracking your tracking repository. This gracefully deletes the root application controller and cascades down to clean up the Elasticsearch workloads and local storage volumes cleanly:
+Delete the root Application. Thanks to its `resources-finalizer.argocd.argoproj.io` finalizer, ArgoCD first deletes the Elasticsearch cluster it manages, and ECK then removes the cluster's Pods and data volumes:
 
 ```bash
 kubectl delete -f root-application.yaml
@@ -359,7 +391,7 @@ kubectl delete -f root-application.yaml
 
 #### 2. Execute Terraform Infrastructure Destruction
 
-Navigate to your isolated bootstrap directory and allow Terraform to cleanly unprovision the infrastructure orchestrators (ArgoCD and the ECK Operator Helm configurations) and system namespaces:
+Navigate to the bootstrap directory and let Terraform remove ArgoCD, the ECK operator, and their namespaces:
 
 ```bash
 cd terraform-bootstrap/
@@ -368,7 +400,7 @@ terraform destroy -auto-approve
 
 #### 3. Erase the Cluster Node State
 
-Finally, completely destroy the local Minikube virtual machine/container engine profile to wipe out any remaining cache lines or host-path disk allocations:
+Finally, delete the Minikube cluster to remove any remaining images and volumes:
 
 ```bash
 minikube delete
