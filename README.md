@@ -4,7 +4,7 @@
 
 A local GitOps sandbox that runs Elasticsearch on a single-node **Minikube** cluster, using **Terraform**, **ArgoCD**, and **Elastic Cloud on Kubernetes (ECK)**.
 
-This repository demonstrates the platform engineering pattern of separating initial infrastructure bootstrapping (Push-based IaC via Terraform) from continuous application lifecycle management (Pull-based GitOps via ArgoCD).
+It shows a common platform pattern: Terraform installs the platform tools once (push-based), and from then on ArgoCD keeps what runs in the cluster in sync with Git (pull-based).
 
 ---
 
@@ -343,44 +343,44 @@ ArgoCD does not manage this Service, so it is not involved. The ECK operator not
 
 ---
 
-## 🛑 Teardown: Pausing vs. Full SRE Clean Up
+## 🛑 Teardown
 
-Depending on whether you want to save your progress for later or completely purge the local sandbox environment from your machine, choose one of the following teardown patterns:
+You can pause the sandbox and pick up where you left off, or delete everything.
 
-### Option A: Pausing the Environment (Preserve State)
+### Option A: Pause (Keeps Your Data)
 
-If you want to free up your host machine's CPU and RAM right now but want to keep your Elasticsearch data indices, cluster configurations, and ArgoCD states completely intact for next time:
+Stop Minikube to free up CPU and memory. Your Elasticsearch data and ArgoCD state are kept:
 
 ```bash
 minikube stop
 ```
 
-* **To Resume Later:** Simply execute `minikube start`. You **do not** need to re-run your Terraform or bootstrap manifests. The persistent disk states will mount automatically, and the ECK and ArgoCD control loops will self-heal back to a running green status within a couple of minutes.
+To resume, run `minikube start`. You don't need to run Terraform or `kubectl apply` again: the data volume is still there, and ArgoCD and ECK bring everything back to a healthy state within a few minutes.
 
-### Option B: The Full SRE Tear Down (Destructive Purge)
+### Option B: Delete Everything
 
-If you are completely finished with this sandbox iteration and want to cleanly wipe out every resource, helm release, data volume, and namespace from your local machine, execute this exact structural teardown sequence:
+This removes all resources, Helm releases, data volumes and namespaces. Run the steps in this order: ArgoCD has to be running to process the Application's finalizer, and the ECK operator has to be running to remove the data volume. If Terraform removed them first, the Application and its namespaces could get stuck while deleting.
 
-#### 1. Sever the GitOps Link First
+#### 1. Delete the Root Application
 
-Delete the root Application. Thanks to its `resources-finalizer.argocd.argoproj.io` finalizer, ArgoCD first deletes the Elasticsearch cluster it manages, and ECK then removes the cluster's Pods and data volumes:
+Thanks to its `resources-finalizer.argocd.argoproj.io` finalizer, ArgoCD deletes the Elasticsearch cluster it manages, and Kubernetes and ECK then remove its Pods and data volume:
 
 ```bash
 kubectl delete -f root-application.yaml
 ```
 
-#### 2. Execute Terraform Infrastructure Destruction
+#### 2. Remove ArgoCD and the ECK Operator
 
-Navigate to the bootstrap directory and let Terraform remove ArgoCD, the ECK operator, and their namespaces:
+From the bootstrap directory, let Terraform remove ArgoCD, the ECK operator and their namespaces:
 
 ```bash
 cd terraform-bootstrap/
 terraform destroy -auto-approve
 ```
 
-#### 3. Erase the Cluster Node State
+#### 3. Delete the Minikube Cluster
 
-Finally, delete the Minikube cluster to remove any remaining images and volumes:
+Delete the Minikube cluster and anything left in it:
 
 ```bash
 minikube delete
