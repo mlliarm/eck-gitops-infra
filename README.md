@@ -68,11 +68,22 @@ flowchart TB
 * **Loop 2 (blue): the ECK operator** keeps the StatefulSet, Pod, Services, Secrets and volume in line with the `Elasticsearch` resource. ArgoCD doesn't manage these objects; ECK does.
 * The *Drift Detection* section below has one exercise for each loop.
 
-### 1. The Infrastructure Foundation (Terraform)
-Local machine configurations target a single-node Minikube instance using the native `hashicorp/kubernetes` and `hashicorp/helm` providers. Terraform initializes the core platform requirements, provisions the system namespaces, and injects the baseline orchestrators (`argo-cd` and `eck-operator` via official Helm charts) into the cluster, then hands off control entirely.
+### 1. Bootstrap with Terraform
 
-### 2. The Application Lifecycle Loop (ArgoCD & ECK)
-An ArgoCD root Application controller registers and watches the target repository paths over the public internet. When state modifications are pushed to the tracking branches, ArgoCD triggers an automated reconciliation cycle. It applies the declarations directly to the API server, instructing the ECK Operator to coordinate stateful workload rollouts (such as our resource-managed single-node Elasticsearch cluster).
+Terraform connects to Minikube through your local kubeconfig (the `minikube` context) and installs two components from their official Helm charts:
+
+* **ArgoCD**, in the `argocd` namespace
+* **The ECK operator**, in the `elastic-system` namespace
+
+That's all Terraform does. It doesn't deploy Elasticsearch; ArgoCD and ECK take over from here.
+
+### 2. Continuous Delivery with ArgoCD and ECK
+
+The root Application (`root-application.yaml`) tells ArgoCD which repository and folder to watch: `apps/elasticsearch` in your fork. ArgoCD applies whatever it finds there to the cluster, which here is a single `Elasticsearch` resource.
+
+The ECK operator watches for `Elasticsearch` resources and turns each one into a running cluster: a StatefulSet, its Pod, Services, Secrets and a data volume.
+
+To change the cluster, for example to upgrade the Elasticsearch version, edit `apps/elasticsearch/cluster.yaml` and push. ArgoCD applies the change and ECK rolls it out. Manual `kubectl` changes get undone: ArgoCD restores the `Elasticsearch` resource, and ECK restores the objects it created.
 
 ---
 
