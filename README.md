@@ -102,105 +102,46 @@ To change the cluster, for example to upgrade the Elasticsearch version, edit `a
 
 ---
 
-## 💻 Configuration Blueprints
+## 💻 Configuration Files
 
-### 1. Terraform Infrastructure Provisioning (`terraform-bootstrap/main.tf`)
+Each file is short, so open it for the full contents. Here's what each one does and the lines worth noticing.
 
-This file is maintained inside the `terraform-bootstrap/` directory of this repository.
+### 1. [`terraform-bootstrap/main.tf`](terraform-bootstrap/main.tf): the bootstrap
 
-Because ArgoCD tracks only `apps/elasticsearch`, the Terraform bootstrapping files can live in the same repository without interfering with the GitOps reconciliation loop.
+* Configures the `kubernetes` and `helm` providers to use the `minikube` context from `~/.kube/config`.
+* Creates the `elastic-system` namespace and installs the `eck-operator` Helm chart into it.
+* Installs the `argo-cd` Helm chart into the `argocd` namespace (`create_namespace = true`).
 
-```hcl
-terraform {
-  required_version = ">= 1.0.0"
-  required_providers {
-    kubernetes = {
-      source  = "hashicorp/kubernetes"
-      version = "~> 2.24"
-    }
-    helm = {
-      source  = "hashicorp/helm"
-      version = "~> 2.12"
-    }
-  }
-}
+Because ArgoCD tracks only `apps/elasticsearch`, the Terraform files can live in the same repository without ArgoCD trying to apply them.
 
-provider "kubernetes" {
-  config_path    = "~/.kube/config"
-  config_context = "minikube"
-}
-
-provider "helm" {
-  kubernetes {
-    config_path    = "~/.kube/config"
-    config_context = "minikube"
-  }
-}
-
-# 1. Create dedicated namespace for Elastic workloads
-resource "kubernetes_namespace" "elastic_system" {
-  metadata {
-    name = "elastic-system"
-  }
-}
-
-# 2. Deploy the Elastic Cloud on Kubernetes (ECK) Operator
-resource "helm_release" "eck_operator" {
-  name       = "eck-operator"
-  repository = "https://helm.elastic.co"
-  chart      = "eck-operator"
-  namespace  = kubernetes_namespace.elastic_system.metadata[0].name
-}
-
-# 3. Deploy ArgoCD via official Helm Chart (Standard Profile)
-resource "helm_release" "argocd" {
-  name             = "argocd"
-  repository       = "https://argoproj.github.io/argo-helm"
-  chart            = "argo-cd"
-  namespace        = "argocd"
-  create_namespace = true
-}
-```
-
-### 2. ArgoCD Root Application Link (`root-application.yaml`)
-
-Apply this file locally via `kubectl` to point ArgoCD at your repo.
-
-The `resources-finalizer.argocd.argoproj.io` finalizer makes ArgoCD delete the resources it manages (the Elasticsearch cluster) when the Application itself is deleted. Without it, deleting the Application would leave Elasticsearch running.
+### 2. [`root-application.yaml`](root-application.yaml): what ArgoCD watches
 
 ```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
+# excerpt
 metadata:
-  name: elasticstack-platform
-  namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  project: default
   source:
-    repoURL: 'https://github.com/YOUR_USERNAME/eck-gitops-infra.git' # Replace with your public GitHub URL
+    repoURL: 'https://github.com/YOUR_USERNAME/eck-gitops-infra.git'
     targetRevision: HEAD
     path: 'apps/elasticsearch'
-  destination:
-    server: 'https://kubernetes.default.svc'
-    namespace: elastic-system
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
 ```
 
-### 3. GitOps Target Cluster Manifest (`apps/elasticsearch/cluster.yaml`)
+* `repoURL`, `targetRevision` and `path`: watch the `apps/elasticsearch` folder on the default branch of your fork.
+* `automated`: apply changes from Git without a manual sync.
+* `selfHeal: true`: revert changes made directly in the cluster.
+* `prune: true`: delete resources from the cluster when they're removed from Git.
+* The finalizer: when the Application is deleted, delete the resources it manages too (used in Teardown below).
 
-Memory request and limit are equal for predictable scheduling; Elasticsearch sizes its JVM heap automatically from the container memory limit, so no explicit `ES_JAVA_OPTS` is needed.
+### 3. [`apps/elasticsearch/cluster.yaml`](apps/elasticsearch/cluster.yaml): the Elasticsearch cluster
 
 ```yaml
-apiVersion: elasticsearch.k8s.elastic.co/v1
-kind: Elasticsearch
-metadata:
-  name: internal-search
-  namespace: elastic-system
+# excerpt
 spec:
   version: 9.0.0
   nodeSets:
@@ -208,18 +149,11 @@ spec:
     count: 1
     config:
       node.roles: ["master", "data", "ingest"]
-    podTemplate:
-      spec:
-        containers:
-        - name: elasticsearch
-          resources:
-            requests:
-              memory: 2Gi
-              cpu: "1"
-            limits:
-              memory: 2Gi
-              cpu: "1.5"
 ```
+
+* `version`: change it and push to upgrade Elasticsearch through Git.
+* `count: 1` with all three roles: a single node does everything, which is enough for a sandbox.
+* Memory request and limit are both `2Gi`, for predictable scheduling. Elasticsearch sizes its JVM heap automatically from the container's memory limit, so the file doesn't set `ES_JAVA_OPTS`.
 
 ---
 
