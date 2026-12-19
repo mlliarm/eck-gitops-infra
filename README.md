@@ -312,20 +312,40 @@ Run a `curl` request against the forwarded port. The `-k` flag tells curl to ski
 curl -k -u "elastic:$PASSWORD" "https://localhost:9200/_cluster/health?pretty"
 ```
 
-#### Expected output (trimmed):
+#### Expected Output
+
+A fresh cluster is usually `green`. The output below is from the tested setup after creating one index, `demo`, so the cluster is `yellow`:
 
 ```json
 {
-  "cluster_name" : "internal-search",
-  "status" : "green",
-  "timed_out" : false,
-  "number_of_nodes" : 1,
-  "number_of_data_nodes" : 1,
-  ...
+  "cluster_name": "internal-search",
+  "status": "yellow",
+  "timed_out": false,
+  "number_of_nodes": 1,
+  "number_of_data_nodes": 1,
+  "active_primary_shards": 6,
+  "active_shards": 6,
+  "relocating_shards": 0,
+  "initializing_shards": 0,
+  "unassigned_shards": 1,
+  "unassigned_primary_shards": 0,
+  "delayed_unassigned_shards": 0,
+  "number_of_pending_tasks": 0,
+  "number_of_in_flight_fetch": 0,
+  "task_max_waiting_in_queue_millis": 0,
+  "active_shards_percent_as_number": 85.71428571428571
 }
 ```
 
-*(Note: A fresh cluster is usually `green`. If you create an index with the default of 1 replica, the cluster turns `yellow`: Elasticsearch never places a replica on the same node as its primary, and there is only one node. You can see this for yourself with `curl -k -u "elastic:$PASSWORD" -X PUT "https://localhost:9200/demo"`.)*
+Why `yellow`: the `demo` index has 1 primary shard and, by default, 1 replica. Elasticsearch never places a replica on the same node as its primary, and there is only one node, so the replica stays unassigned. All primaries are active (`"unassigned_primary_shards": 0`); only that one replica is unassigned (`"unassigned_shards": 1`), so the data is fully available. On a single-node sandbox, this is expected.
+
+To see it yourself, create the index, check health, then delete it to go back to `green`:
+
+```bash
+curl -k -u "elastic:$PASSWORD" -X PUT "https://localhost:9200/demo"
+curl -k -u "elastic:$PASSWORD" "https://localhost:9200/_cluster/health?pretty"
+curl -k -u "elastic:$PASSWORD" -X DELETE "https://localhost:9200/demo"
+```
 
 ---
 
