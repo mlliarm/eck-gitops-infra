@@ -10,28 +10,42 @@ This repository demonstrates the platform engineering pattern of separating init
 
 ## 🏗️ Architecture Design
 
-```text
-                 [ Push-Based Infrastructure Setup ]
-                                  │
-                     (1) Run: terraform apply
-                                  ▼
-           ┌──────────────────────────────────────────────┐
-           │               MINIKUBE CLUSTER               │
-           │                                              │
-           │  ┌──────────────────┐    ┌────────────────┐  │
-           │  │ ArgoCD Namespace │    │ ECK Operator   │  │
-           │  └────────┬─────────┘    └────────┬───────┘  │
-           └───────────┼───────────────────────┼──────────┘
-                       │                       │
-                       │ (2) Continuously      │ (3) Manages
-                       │     Polls & Syncs     │     Lifecycle
-                       ▼                       ▼
-                 ┌───────────┐           ┌───────────┐
-                 │ Public    │           │ State     │
-                 │ Git Repo  │           │ Resources │
-                 └───────────┘           └───────────┘
-                 [ Pull-Based Continuous Reconciliation ]
+```mermaid
+flowchart LR
+    dev(["Developer"])
+    tf["Terraform<br/><code>terraform-bootstrap/</code>"]
+    git[("GitHub repo<br/><code>apps/elasticsearch/</code>")]
+
+    subgraph mk["Minikube cluster"]
+        direction LR
+        subgraph ns_argo["namespace: argocd"]
+            app["Application<br/><i>elasticstack-platform</i>"]
+            argocd["ArgoCD"]
+        end
+        subgraph ns_elastic["namespace: elastic-system"]
+            es["Elasticsearch resource<br/><i>internal-search</i>"]
+            eck["ECK operator"]
+            res["StatefulSet · Pod<br/>Services · Secrets · PVC"]
+        end
+    end
+
+    tf -. "① helm install (one-off)" .-> argocd
+    tf -. "① helm install (one-off)" .-> eck
+    dev -. "② kubectl apply" .-> app
+    dev -- "git push" --> git
+    app -- "tells ArgoCD what to track" --> argocd
+    argocd -- "③ pulls desired state" --> git
+    argocd == "④ syncs & self-heals" ==> es
+    es -- "watched by" --> eck
+    eck == "⑤ creates & self-heals" ==> res
+
+    classDef loop1 stroke:#e8590c,stroke-width:2px
+    classDef loop2 stroke:#1971c2,stroke-width:2px
+    class argocd,app loop1
+    class eck,res loop2
 ```
+
+**Legend:** dotted arrows are one-off bootstrap steps (push-based). Solid arrows are ongoing interactions. The two thick arrows are the two reconciliation loops: **ArgoCD** (orange) keeps the `Elasticsearch` resource in line with Git, and **the ECK operator** (blue) keeps the Pods, Services and volumes in line with that resource.
 
 ### 1. The Infrastructure Foundation (Terraform)
 Local machine configurations target a single-node Minikube instance using the native `hashicorp/kubernetes` and `hashicorp/helm` providers. Terraform initializes the core platform requirements, provisions the system namespaces, and injects the baseline orchestrators (`argo-cd` and `eck-operator` via official Helm charts) into the cluster, then hands off control entirely.
