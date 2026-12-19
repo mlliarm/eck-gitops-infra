@@ -11,13 +11,12 @@ This repository demonstrates the platform engineering pattern of separating init
 ## 🏗️ Architecture Design
 
 ```mermaid
-flowchart LR
+flowchart TB
     dev(["Developer"])
     tf["Terraform<br/><code>terraform-bootstrap/</code>"]
     git[("GitHub repo<br/><code>apps/elasticsearch/</code>")]
 
     subgraph mk["Minikube cluster"]
-        direction LR
         subgraph ns_argo["namespace: argocd"]
             app["Application<br/><i>elasticstack-platform</i>"]
             argocd["ArgoCD"]
