@@ -10,41 +10,63 @@ This repository demonstrates the platform engineering pattern of separating init
 
 ## 🏗️ Architecture Design
 
+**Bootstrap: one-off, push-based**
+
 ```mermaid
 flowchart TB
     dev(["Developer"])
-    tf["Terraform<br/><code>terraform-bootstrap/</code>"]
-    git[("GitHub repo<br/><code>apps/elasticsearch/</code>")]
+    tf["Terraform<br/><code>terraform-bootstrap/main.tf</code>"]
 
     subgraph mk["Minikube cluster"]
         subgraph ns_argo["namespace: argocd"]
-            app["Application<br/><i>elasticstack-platform</i>"]
             argocd["ArgoCD"]
+            app["Application<br/><i>elasticstack-platform</i>"]
         end
         subgraph ns_elastic["namespace: elastic-system"]
-            es["Elasticsearch resource<br/><i>internal-search</i>"]
             eck["ECK operator"]
-            res["StatefulSet · Pod<br/>Services · Secrets · PVC"]
         end
     end
 
-    tf -. "① helm install (one-off)" .-> argocd
-    tf -. "① helm install (one-off)" .-> eck
-    dev -. "② kubectl apply" .-> app
-    dev -- "git push" --> git
-    app -- "tells ArgoCD what to track" --> argocd
-    argocd -- "③ pulls desired state" --> git
-    argocd == "④ syncs & self-heals" ==> es
-    es -- "watched by" --> eck
-    eck == "⑤ creates & self-heals" ==> res
-
-    classDef loop1 stroke:#e8590c,stroke-width:2px
-    classDef loop2 stroke:#1971c2,stroke-width:2px
-    class argocd,app loop1
-    class eck,res loop2
+    dev -- "① terraform apply" --> tf
+    tf -- "helm install" --> argocd
+    tf -- "helm install" --> eck
+    dev -- "② kubectl apply<br/>root-application.yaml" --> app
 ```
 
-**Legend:** dotted arrows are one-off bootstrap steps (push-based). Solid arrows are ongoing interactions. The two thick arrows are the two reconciliation loops: **ArgoCD** (orange) keeps the `Elasticsearch` resource in line with Git, and **the ECK operator** (blue) keeps the Pods, Services and volumes in line with that resource.
+**Steady state: two continuous reconciliation loops**
+
+```mermaid
+flowchart TB
+    dev(["Developer"])
+    git[("GitHub repo<br/><code>apps/elasticsearch/cluster.yaml</code>")]
+
+    subgraph loop1["Loop 1 · ArgoCD: Git → resource"]
+        argocd["ArgoCD"]
+        es["Elasticsearch resource<br/><i>internal-search</i>"]
+    end
+
+    subgraph loop2["Loop 2 · ECK: resource → workloads"]
+        eck["ECK operator"]
+        res["StatefulSet · Pod<br/>Services · Secrets · PVC"]
+    end
+
+    dev -- "git push" --> git
+    git -- "pulled every ~3 min" --> argocd
+    argocd == "applies & self-heals" ==> es
+    es -- "watched by" --> eck
+    eck == "creates & self-heals" ==> res
+
+    style loop1 stroke:#e8590c,stroke-width:2px
+    style loop2 stroke:#1971c2,stroke-width:2px
+```
+
+**How to read the diagrams**
+
+* **Bootstrap** runs once. Terraform pushes ArgoCD and the ECK operator into the cluster with Helm, then you register the root Application with `kubectl apply`. After that, you never run Terraform or `kubectl apply` again for day-to-day changes.
+* **Steady state** runs continuously, and every change goes through Git. Thick arrows are reconciliation: the controller compares live state with desired state and corrects any difference.
+* **Loop 1 (orange): ArgoCD** keeps the `Elasticsearch` resource in line with Git. It polls the repository about every 3 minutes (there are no webhooks on a local cluster), so a `git push` can take a few minutes to show up.
+* **Loop 2 (blue): the ECK operator** keeps the StatefulSet, Pod, Services, Secrets and volume in line with the `Elasticsearch` resource. ArgoCD doesn't manage these objects; ECK does.
+* The *Drift Detection* section below has one exercise for each loop.
 
 ### 1. The Infrastructure Foundation (Terraform)
 Local machine configurations target a single-node Minikube instance using the native `hashicorp/kubernetes` and `hashicorp/helm` providers. Terraform initializes the core platform requirements, provisions the system namespaces, and injects the baseline orchestrators (`argo-cd` and `eck-operator` via official Helm charts) into the cluster, then hands off control entirely.
