@@ -91,13 +91,14 @@ To change the cluster, for example to upgrade the Elasticsearch version, edit `a
 
 ```text
 .
-├── README.md                     # Comprehensive platform documentation
-├── root-application.yaml         # ArgoCD root Application
+├── README.md                     # This file
+├── LICENSE
+├── root-application.yaml         # ArgoCD root Application (applied once with kubectl)
 ├── terraform-bootstrap/
-│   └── main.tf                   # Terraform infrastructure blueprint
+│   └── main.tf                   # Installs ArgoCD and the ECK operator
 └── apps/
     └── elasticsearch/
-        └── cluster.yaml          # GitOps target Elasticsearch cluster manifest
+        └── cluster.yaml          # The Elasticsearch cluster (watched by ArgoCD)
 ```
 
 ---
@@ -111,6 +112,7 @@ Each file is short, so open it for the full contents. Here's what each one does 
 * Configures the `kubernetes` and `helm` providers to use the `minikube` context from `~/.kube/config`.
 * Creates the `elastic-system` namespace and installs the `eck-operator` Helm chart into it.
 * Installs the `argo-cd` Helm chart into the `argocd` namespace (`create_namespace = true`).
+* Pins both chart versions (`eck-operator` 3.4.1, `argo-cd` 9.7.0), so every install gets the versions this sandbox was tested with. Upgrading the operator or ArgoCD is a deliberate change to these numbers.
 
 Because ArgoCD tracks only `apps/elasticsearch`, the Terraform files can live in the same repository without ArgoCD trying to apply them.
 
@@ -144,7 +146,7 @@ spec:
 ```yaml
 # excerpt
 spec:
-  version: 9.0.0
+  version: 9.6.0
   nodeSets:
   - name: master-data
     count: 1
@@ -169,7 +171,7 @@ spec:
 
 ---
 
-## 🚀 Execution & Operational Steps
+## 🚀 Getting Started
 
 ### Step 0: Fork This Repository
 
@@ -215,7 +217,7 @@ terraform init
 terraform apply -auto-approve
 ```
 
-### Step 4: Hook Up the GitOps Automation Loop
+### Step 4: Register the Root Application
 
 With the operators running, register the root Application with ArgoCD:
 

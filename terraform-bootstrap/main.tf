@@ -36,6 +36,7 @@ resource "helm_release" "eck_operator" {
   name       = "eck-operator"
   repository = "https://helm.elastic.co"
   chart      = "eck-operator"
+  version    = "3.4.1"
   namespace  = kubernetes_namespace.elastic_system.metadata[0].name
 }
 
@@ -44,6 +45,7 @@ resource "helm_release" "argocd" {
   name             = "argocd"
   repository       = "https://argoproj.github.io/argo-helm"
   chart            = "argo-cd"
+  version          = "9.7.0"
   namespace        = "argocd"
   create_namespace = true
 }
